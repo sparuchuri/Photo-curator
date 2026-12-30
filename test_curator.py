@@ -66,7 +66,7 @@ class Workflow(unittest.TestCase):
         c.save(self.plan,self.pick)
         def fake(cmd,**kw):
             self.assertNotIn('-Y',cmd)
-            self.assertEqual(Path(cmd[-1]),self.src/'A.NEF')
+            self.assertEqual(Path(cmd[-1]).resolve(),(self.src/'A.NEF').resolve())
             shutil.copy(self.jpg,cmd[cmd.index('-o')+1])
             return subprocess.CompletedProcess(cmd,0,'','')
         with patch.object(c,'rt',return_value=self.root/'rt'),patch('rawtherapee_mcp.rt_cli._run_subprocess',fake):

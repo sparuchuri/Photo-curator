@@ -31,3 +31,4 @@ jobs:
           /usr/bin/python3 -m unittest -v
           xvfb-run -a /usr/bin/python3 -c 'import tkinter as tk; from PIL import ImageTk; w = tk.Tk(); w.update(); w.destroy()'
           command -v rawtherapee-cli
+          xvfb-run -a /usr/bin/python3 integration_raw.py
