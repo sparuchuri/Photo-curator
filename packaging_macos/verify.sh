@@ -46,6 +46,8 @@ codesign --verify --deep --strict --verbose=2 "$app"
 cat "$tmp/result.txt"
 if [[ -n "${3:-}" ]]; then
     test "$(grep -c '^Camera .* OK,' "$tmp/result.txt")" -eq 5
+    grep -Fx 'LOCAL CAMERA CURATION PASSED' "$tmp/result.txt"
+    grep -Fx 'OFFLINE CODEX FIXTURE CURATION PASSED' "$tmp/result.txt"
     # Mirror the Finder install step without modifying /Applications.
     mkdir "$tmp/Applications"
     copy="$tmp/Applications/Photo Curator.app"

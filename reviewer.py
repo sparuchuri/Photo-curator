@@ -1,4 +1,5 @@
-"""One opt-in review per invocation. No API keys, automatic reviews or retries."""
+"""Opt-in Codex requests. Recheck included capacity immediately before each submission."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -60,11 +61,14 @@ def gate(response, policy, now):
                 or bucket.get("planType") not in (None, *PERSONAL_PLANS)):
             raise ValueError("Cannot verify included personal usage")
         credits = bucket.get("credits")
-        if not isinstance(credits, dict):
-            raise ValueError("Unverified credit state")
-        if (credits.get("hasCredits") is not False or credits.get("unlimited") is not False
-                or credits.get("balance") not in (None, "0", "0.0", "0.00")):
-            raise ValueError("Credit fallback possible")
+        # Additional rate windows can omit the account-wide credit information.
+        # Always require it in the main Codex snapshot. Never ignore a positive balance.
+        if name == "codex" or credits is not None:
+            if not isinstance(credits, dict):
+                raise ValueError("Unverified credit state")
+            if (credits.get("hasCredits") is not False or credits.get("unlimited") is not False
+                    or credits.get("balance") not in (None, "0", "0.0", "0.00")):
+                raise ValueError("Credit fallback possible")
         windows = [bucket[k] for k in ("primary", "secondary") if bucket.get(k) is not None]
         if not windows:
             raise ValueError("Missing windows")
@@ -110,7 +114,7 @@ def query():
                 raise ValueError("No server response")
 
         try:
-            rpc(1, "initialize", {"clientInfo": {"name": "photo_curator", "version": "0.2"}})
+            rpc(1, "initialize", {"clientInfo": {"name": "photo_curator", "version": "0.3"}})
             rpc(None, "initialized", {})
             account = rpc(2, "account/read", {"refreshToken": False}).get("account")
             if (not account or account.get("type") != "chatgpt"
@@ -168,16 +172,53 @@ def _check_quota(tmp, weekly_floor):
     gate(response, policy, time.time())
 
 
-def review(job, page, *, weekly_floor=None):
+@contextmanager
+def _single_request():
     lock = Path.home()/".photo-curator-review.lock"
     try:
         lock.mkdir()
     except FileExistsError:
         raise ValueError("Review already active or interrupted. Check the review lock.")
     try:
-        run_review(job, page, weekly_floor=weekly_floor)
+        yield
     finally:
         lock.rmdir()
+
+
+def review(job, page, *, weekly_floor=None):
+    with _single_request():
+        run_review(job, page, weekly_floor=weekly_floor)
+
+
+def submit(image, prompt, schema, weekly_floor):
+    """Send a newly composed, metadata-free mosaic after a fresh allowance check."""
+    if type(weekly_floor) is not int or not 0 <= weekly_floor < 100:
+        raise ValueError("Codex disabled by weekly reserve")
+    env = _external_env()
+    with _single_request(), tempfile.TemporaryDirectory() as tmp:
+        _check_quota(tmp, weekly_floor)
+        contact = Path(tmp)/"contact.jpg"
+        spec = Path(tmp)/"schema.json"
+        result = Path(tmp)/"result.json"
+        contact.write_bytes(image)
+        save(spec, schema)
+        args = ["codex", "exec", "--ignore-user-config", "--ephemeral",
+                "--skip-git-repo-check", "--sandbox", "read-only",
+                "-c", 'approval_policy="never"', "-c", 'model_reasoning_effort="xhigh"',
+                "-c", "project_doc_max_bytes=0", "-c", 'web_search="disabled"',
+                "--output-schema", str(spec), "-o", str(result), "-i", str(contact), "--", "-"]
+        try:
+            subprocess.run(args, input=prompt.encode("utf8"), cwd=tmp, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=600, check=True)
+        except FileNotFoundError:
+            raise ValueError(CLI_MISSING) from None
+        except subprocess.SubprocessError:
+            raise ValueError("Codex could not complete this step. Check your CLI and "
+                             "sign-in. The request may have used quota.") from None
+        if not result.is_file() or result.is_symlink() or result.stat().st_size > 500000:
+            raise ValueError("Missing or invalid Codex response")
+        return read(result)
 
 
 def run_review(job, page, *, weekly_floor=None):

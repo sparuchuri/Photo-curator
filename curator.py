@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from io import BytesIO
 import native_raw
 from pathlib import Path
-from PIL import Image, ImageOps, ImageDraw
+from PIL import Image, ImageOps, ImageDraw, ImageEnhance
 from rawtherapee_mcp.pp3_generator import create_neutral_profile, apply_parameters
 from rawtherapee_mcp.rt_cli import run_rt_cli
 
@@ -145,7 +145,8 @@ def preview(src, item, target):
 
 def sheets(job, rows, folder="previews", *, progress=None):
     for offset in range(0,len(rows),PAGE):
-        canvas = Image.new('RGB',(1440,4*354),'#15191c')
+        height = (min(PAGE, len(rows)-offset)+2)//3 * 354
+        canvas = Image.new('RGB',(1440,height),'#15191c')
         draw = ImageDraw.Draw(canvas)
         for k,item in enumerate(rows[offset:offset+PAGE]):
             x,y = (k%3)*480,(k//3)*354
@@ -260,7 +261,46 @@ def validate(picks, allowed):
             if type(v) not in (int,float) or not -limit<=v<=limit or (key!='ev' and int(v)!=v):
                 raise ValueError("Invalid "+key)
 
-def export(job, plan, dest, *, progress=None):
+def render_frame(original, output, settings, *, proof=False):
+    """Use the same engine and adjustments for the proof and the final JPEG."""
+    raw = original.suffix[1:].lower() in RAW
+    changed = any(settings.get(k, 0) for k in ("ev", "contrast", "saturation"))
+    if not raw and not changed:
+        if proof:
+            _thumbnail(original, output)
+        else:
+            shutil.copyfile(original, output)
+            with Image.open(output) as im:
+                im.load()
+        return
+    recipe = output.parent.parent/"recipes"/(output.stem+".json")
+    if native_raw.helper():
+        details = native_raw.render(original, output, settings, preview=proof)
+        if not proof:
+            save(recipe, dict(engine="Core Image", settings=settings, metadata=details))
+        return
+    if not raw:
+        # Source builds can curate JPEG-only albums with Pillow alone.
+        with Image.open(original) as im:
+            if proof:
+                im.draft("RGB", (1200,1200))
+            image = ImageOps.exif_transpose(im).convert("RGB")
+            if proof:
+                image.thumbnail((1200,1200))
+            image = ImageEnhance.Brightness(image).enhance(2**(settings.get("ev",0)/2.2))
+            image = ImageEnhance.Contrast(image).enhance(1+settings.get("contrast",0)/100)
+            image = ImageEnhance.Color(image).enhance(1+settings.get("saturation",0)/100)
+            with output.open("xb") as file:
+                image.save(file,"JPEG",quality=95)
+        if not proof:
+            save(recipe, dict(engine="Pillow", settings=settings))
+        return
+    pp = output.with_suffix(".pp3") if proof else recipe.with_suffix(".pp3")
+    profile(pp, settings.get("ev",0), settings.get("contrast",0), settings.get("saturation",0))
+    develop(original, output, pp)
+
+
+def export(job, plan, dest, *, progress=None, report=None, before_publish=None):
     if dest.is_symlink() or job.is_symlink():
         raise ValueError("Use local folders without symbolic links")
     job=job.resolve()
@@ -291,19 +331,8 @@ def export(job, plan, dest, *, progress=None):
                 raise ValueError("Input changed: "+q['id'])
             key=f"{n:03}-{q['id']}"
             output=stage/'story'/(key+'.jpg')
-            recipe=stage/'recipes'/(key+'.pp3')
             original=src/(row.get('raw') or row['jpg'])
-            if 'raw' in row or any(q.get(x,0) for x in ('ev','contrast','saturation')):
-                if native_raw.helper():
-                    details = native_raw.render(original, output, q)
-                    save(recipe.with_suffix('.json'), dict(engine='Core Image', settings=q, metadata=details))
-                else:
-                    profile(recipe,q.get('ev',0),q.get('contrast',0),q.get('saturation',0))
-                    develop(original,output,recipe)
-            else:
-                shutil.copyfile(original,output)
-                with Image.open(output) as im:
-                    im.load()
+            render_frame(original, output, q)
             if stamps(src,row)!=row['stamp']:
                 raise ValueError('Input changed while rendering')
             log.append(dict(id=key,settings=q,source=str(original.relative_to(src)),
@@ -311,8 +340,12 @@ def export(job, plan, dest, *, progress=None):
             if progress:
                 progress(n, len(picks), f"Exporting · {q['id']}")
         save(stage/'manifest.json',log)
+        if report is not None:
+            save(stage/"curation.json", report)
         # Review the final renders in order before sharing.
         sheets(stage,log,'story',progress=progress)
+        if before_publish:
+            before_publish()
         if dest.exists() or dest.is_symlink():
             raise ValueError("Destination already exists")
         stage.rename(dest)

@@ -12,8 +12,9 @@ import traceback
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageOps, ImageTk
 
+import autocurate
 import curator
 import reviewer
 import story
@@ -93,6 +94,7 @@ class App:
         self.page = 0
         self.selected_only = False
         self.warning = ""
+        self.last_export = None
         root.title("Photo Curator")
         root.configure(bg=BG)
         root.geometry(f"{min(1220, root.winfo_screenwidth()-56)}x{min(846,root.winfo_screenheight()-90)}")
@@ -172,8 +174,9 @@ class App:
         inner = frame(hero, PANEL)
         inner.place(relx=.5, rely=.48, anchor="center")
         label(inner, "NEW ALBUM", 11, PEACH, "bold").pack(anchor="w")
-        label(inner, "Choose the frames that tell the story.", 28, WHITE, family=SERIF).pack(anchor="w", pady=12)
-        label(inner, "Open one trip or event. For OneDrive, make the folder available offline first.", 13, MUTED,
+        label(inner, "Turn a trip into a photo story.", 28, WHITE, family=SERIF).pack(anchor="w", pady=12)
+        label(inner, "Open a folder, then choose Curate album or pick photos yourself. "
+              "For OneDrive, make the folder available offline first.", 13, MUTED,
               wraplength=655).pack(anchor="w")
         row = frame(inner, PANEL)
         row.pack(fill="x", pady=(30, 18))
@@ -226,7 +229,7 @@ class App:
         button(box, "Save settings", save, accent=True).pack(anchor="e")
         win.grab_set()
 
-    def run(self, title, task, done, cancellable=True):
+    def run(self, title, task, done, cancellable=True, paused=None):
         if self.busy:
             return
         self.busy = True
@@ -240,15 +243,17 @@ class App:
         bar = ttk.Progressbar(box, length=480, mode="indeterminate")
         bar.pack(pady=10)
         bar.start()
-        status = label(box, "Starting…", 12, MUTED)
+        status = label(box, "Starting…", 12, MUTED, wraplength=560)
         status.pack(anchor="w", pady=8)
         stop = threading.Event()
         events = queue.Queue()
         def cancel():
             stop.set()
-            status.configure(text="Stopping after this image…")
+            status.configure(text="Stopping after the current step…")
         if cancellable:
             button(box, "Cancel", cancel, small=True).pack(anchor="w", pady=12)
+        if paused:
+            label(box, "You can return to Curate album to continue.", 11, MUTED).pack(anchor="w")
         def progress(n, total, message):
             if stop.is_set():
                 raise Cancelled()
@@ -258,6 +263,8 @@ class App:
                 events.put(("done",task(progress)))
             except Cancelled:
                 events.put(("cancel",None))
+            except autocurate.Paused as exc:
+                events.put(("pause",str(exc)))
             except Exception as exc:
                 events.put(("error",str(exc)))
         def poll():
@@ -280,7 +287,9 @@ class App:
                     done(value)
                 else:
                     self.refresh()
-                    if kind == "error":
+                    if paused and kind in ("pause", "cancel"):
+                        paused(value)
+                    elif kind in ("error", "pause"):
                         messagebox.showerror("Operation stopped", value[:700],parent=self.root)
                 return
         threading.Thread(target=execute, daemon=False).start()
@@ -304,6 +313,7 @@ class App:
 
     def loaded(self, album):
         self.album = album
+        self.last_export = None
         self.target = album.target
         self.page = 0
         self.detail_id = None
@@ -330,9 +340,12 @@ class App:
             self.page = order.index(self.detail_id)//curator.PAGE
         self.page = min(self.page, (len(order)-1)//curator.PAGE)
         self.clear()
-        bar = self.header(self.album.source.name[:26])
-        button(bar, "Export story…", self.export, accent=True, active=bool(self.album.picks)).pack(side="right")
-        label(bar, f"{len(self.album.picks)} of {self.target} selected", 12, MINT, "bold").pack(side="right", padx=18)
+        bar = self.header()
+        button(bar, "Curate album", self.curate, accent=True).pack(side="right")
+        button(bar, "Export story…", self.export, active=bool(self.album.picks)).pack(side="right", padx=8)
+        label(bar, f"{len(self.album.picks)} / {self.target} selected", 12, MINT, "bold").pack(side="right", padx=9)
+        # Allocate the folder name last. Long names should never hide an action.
+        label(bar, self.album.source.name[:26],12,MUTED).pack(side="left",padx=14)
         if self.detail_id:
             self.detail()
         else:
@@ -362,7 +375,10 @@ class App:
                    self.accept if approved else self.review,small=True).pack(side="right",padx=8)
         footer = frame(self.surface)
         footer.pack(fill="x", side="bottom", pady=(10,0))
-        label(footer,"Click a photo for details. Use + to add it to your story.",11,MUTED).pack(side="left")
+        if self.last_export:
+            button(footer,"Show exported story",lambda:reveal(self.last_export),small=True).pack(side="left")
+        else:
+            label(footer,"Click a photo for details. Use + to add it to your story.",11,MUTED).pack(side="left")
         order = self.order()
         pages = math.ceil(len(order)/curator.PAGE)
         button(footer,"Next  →",lambda:self.navigate(1),small=True,active=self.page+1<pages).pack(side="right")
@@ -478,19 +494,27 @@ class App:
         self.refresh()
 
     def preview_edit(self):
-        ident=self.detail_id
-        pick=self.album.picks[self.album.order.index(ident)]
+        ident = self.detail_id
+        album = self.album
+        row = album.rows[ident]
+        pick = album.picks[album.order.index(ident)].copy()
         def render(progress):
+            progress(0,1,"Rendering proof")
+            album.ensure_current()
+            if curator.stamps(album.source,row) != row["stamp"]:
+                raise ValueError("The source image changed. Reopen the album.")
+            original = album.source/(row.get("raw") or row["jpg"])
             with tempfile.TemporaryDirectory() as tmp:
-                dest=Path(tmp)/"Check"
-                plan=Path(tmp)/"plan.json"
-                curator.save(plan,{"album":self.album.key,"picks":[pick]})
-                curator.export(self.album.job,plan,dest,progress=progress)
-                with Image.open(dest/"story"/f"001-{ident}.jpg") as im:
-                    from PIL import ImageOps
-                    result=ImageOps.exif_transpose(im)
+                proof = Path(tmp)/"proof.jpg"
+                curator.render_frame(original,proof,pick,proof=True)
+                with Image.open(proof) as im:
+                    im.draft("RGB",(1200,1200))
+                    result = ImageOps.exif_transpose(im)
                     result.thumbnail((1200,1200))
-                    return result.copy()
+            if curator.stamps(album.source,row) != row["stamp"]:
+                raise ValueError("The source image changed during rendering.")
+            progress(1,1,"Proof ready")
+            return result
         self.run("Developing a proof",render,self.compare)
 
     def compare(self, rendered):
@@ -535,6 +559,105 @@ class App:
         self.album.add_suggestions(self.album.ids[offset:offset+curator.PAGE])
         self.refresh()
 
+    def curate(self):
+        """Start locally by default. Never persist consent for a later album."""
+        if self.busy or not self.album:
+            return
+        win = tk.Toplevel(self.root, bg=PANEL)
+        win.title("Curate album")
+        win.transient(self.root)
+        win.resizable(False,False)
+        win.bind("<Escape>", lambda _:win.destroy())
+        body = frame(win,PANEL)
+        body.pack(padx=26,pady=22)
+        label(body, f"{len(self.album.ids)} FRAMES     /     TARGET {self.target}",
+              10, PEACH, "bold").pack(anchor="w")
+        label(body,"Select, edit and export",22,WHITE,family=SERIF).pack(anchor="w",pady=(6,12))
+        label(body,"Photo Curator will create a new story folder. Originals stay in place. "
+              "Some JPEGs may include location data.",12,MUTED,wraplength=460).pack(anchor="w")
+        modes = frame(body,PANEL)
+        modes.pack(fill="x",pady=14)
+        explanation = label(body,"",12,WHITE,wraplength=460)
+        explanation.pack(anchor="w")
+        if self.floor == 100:
+            label(body,"Codex is off. Change your 100% reserve in Settings to enable it.",
+                  11,MUTED,wraplength=460).pack(anchor="w",pady=(8,0))
+        actions = frame(body,PANEL)
+        actions.pack(fill="x",pady=(22,0))
+        button(actions,"Cancel",win.destroy).pack(side="left")
+        use_codex = False
+
+        def mode(online):
+            nonlocal use_codex
+            use_codex = online
+            for child in modes.winfo_children():
+                child.destroy()
+            button(modes,"On this Mac" if sys.platform=="darwin" else "On this device",
+                   lambda:mode(False),small=True,accent=not online).pack(side="left",padx=(0,8))
+            button(modes,"With Codex",lambda:mode(True),small=True,accent=online,
+                   active=self.floor < 100).pack(side="left")
+            explanation.configure(text=(
+                f"Send contact sheets, shortlisted previews and edited proofs to Codex. "
+                f"Each request checks your ChatGPT allowance against a weekly reserve of "
+                f"at least {self.floor}%. A request in progress can cross the reserve. "
+                "You can resume a paused run later."
+                if online else
+                "Use local photo analysis and editing. No previews are sent to Codex "
+                "and no ChatGPT allowance is used."
+            ))
+
+        def choose_output(online):
+            if online and self.floor == 100:
+                return
+            folder = filedialog.askdirectory(title="Choose a parent folder outside your originals",
+                                             parent=win,mustexist=True)
+            if not folder:
+                return
+            album = self.album
+            dest = story.new_destination(Path(folder).resolve(),album.source.name)
+            if any(curator._inside(dest,p.resolve()) for p in (album.source,album.job)):
+                messagebox.showerror("Choose another destination",
+                                     "Pick a folder outside your originals and work folder.",parent=win)
+                return
+            confirm = []
+            if online:
+                confirm.append("Send contact sheets, shortlisted previews and edited proofs "
+                               "to Codex for this album? This uses your ChatGPT allowance.")
+            if album.picks:
+                confirm.append(f"Replace the current selection and edits for {len(album.picks)} "
+                               "photos when the new story is ready? Existing exports stay in place.")
+            if confirm and not messagebox.askokcancel("Curate with Codex?" if online else "Replace selection?",
+                    "\n\n".join([*confirm,str(dest)]),parent=win,default="cancel"):
+                return
+            win.destroy()
+            self.curate_to(dest,online)
+
+        mode(False)
+        button(actions,"Choose output folder…",lambda:choose_output(use_codex),accent=True).pack(side="right")
+        win.grab_set()
+
+    def curate_to(self, dest, online):
+        album, floor = self.album, self.floor
+        def work(progress):
+            autocurate.run(album,dest,use_codex=online,weekly_floor=floor,progress=progress)
+
+        def paused(reason):
+            mode = "With Codex" if online else "local processing"
+            explanation = reason or "You stopped the current run."
+            messagebox.showinfo("Curation paused",
+                f"{explanation[:500]}\n\nTo resume, choose Curate album again, select {mode} "
+                f"and use the same parent folder.\n\n{dest.parent}",parent=self.root)
+
+        def success(_):
+            self.last_export = dest/"story"
+            self.filter(True)
+            if messagebox.askyesno("Story ready",
+                    f"Exported {len(album.picks)} photos. Your new story is selected. "
+                    f"Show the exported files?\n\n{self.last_export}",parent=self.root):
+                reveal(self.last_export)
+
+        self.run("Curating with Codex" if online else "Curating locally",work,success,paused=paused)
+
     def export(self):
         parent=filedialog.askdirectory(title="Choose a parent folder for your new story",
                                         parent=self.root,mustexist=True)
@@ -546,6 +669,7 @@ class App:
                 parent=self.root):
             return
         def success(_):
+            self.last_export=dest/"story"
             self.refresh()
             if messagebox.askyesno("Story exported",f"Show the {len(self.album.picks)} photos in their folder?",parent=self.root):
                 reveal(dest/"story")
@@ -570,16 +694,21 @@ def smoke(root):
     errors=[]
     root.report_callback_exception=lambda typ,msg,tb: errors.append(str(msg))
     messagebox.showerror=lambda title, message, **kw: errors.append(str(message))
+    messagebox.showinfo=lambda title, message, **kw: errors.append(str(message))
     with tempfile.TemporaryDirectory() as tmp:
         work=Path(tmp).resolve()
         src=work/"Demo album"
         src.mkdir()
         for k in range(13):
-            Image.new("RGB",(640,426),(35+k*5,96,113)).save(src/f"{k:03}.jpg")
+            # One exact duplicate, twelve distinct photos. Neutral tones keep
+            # this exercise independent of external JPEG renderers on Linux.
+            red=95+5*(5 if k==6 else k)
+            Image.new("RGB",(640,426),(red,132,211)).save(src/f"{k:03}.jpg")
+        originals={f.name:f.read_bytes() for f in src.iterdir()}
         app=App(root,work/"Local")
         root.update()
         def settle():
-            until=time.monotonic()+60
+            until=time.monotonic()+180
             while app.busy and time.monotonic()<until:
                 root.update()
                 time.sleep(.02)
@@ -587,15 +716,19 @@ def smoke(root):
             check(not errors,str(errors))
             check(not app.busy,"Worker stalled")
         def click(caption):
-            root.update()
-            stack=[root]
-            while stack:
-                widget=stack.pop()
-                stack.extend(reversed(widget.winfo_children()))
-                if isinstance(widget,tk.Label) and widget["text"]==caption and widget.winfo_viewable():
-                    widget.event_generate("<ButtonRelease-1>",x=4,y=4)
-                    settle()
-                    return
+            # Tk may map a transient dialog on a later window-server turn.
+            until=time.monotonic()+5
+            while time.monotonic()<until:
+                root.update()
+                stack=[root]
+                while stack:
+                    widget=stack.pop()
+                    stack.extend(reversed(widget.winfo_children()))
+                    if isinstance(widget,tk.Label) and widget["text"]==caption and widget.winfo_viewable():
+                        widget.event_generate("<ButtonRelease-1>",x=4,y=4)
+                        settle()
+                        return
+                time.sleep(.02)
             raise AssertionError("Missing button "+caption)
         click("50")
         check(app.target==50,"Target selector")
@@ -615,8 +748,9 @@ def smoke(root):
         check(app.album.order==["P00013","P00001"],"Reorder failed")
         click("+")
         check(app.album.picks[0]["ev"]==0.1,"Adjustment failed")
-        if not frozen:
-            click("−")
+        click("−")
+        check(app.album.picks[0]["ev"]==0,"Reset exposure failed")
+        click("+")
         restored=story.Story(app.album.job)
         check(restored.picks==app.album.picks,"Edit list did not persist")
         app.preview_edit()
@@ -633,11 +767,61 @@ def smoke(root):
         out=work/"Demo album — Curated"
         check(len(curator.read(out/"manifest.json"))==2,"Manifest")
         check((out/"story/002-P00001.jpg").read_bytes()==(src/"000.jpg").read_bytes(),"JPEG preservation")
-        if frozen:
-            check((out/"story/001-P00013.jpg").read_bytes()!=(src/"012.jpg").read_bytes(),"No JPEG adjustment")
+        check((out/"story/001-P00013.jpg").read_bytes()!=(src/"012.jpg").read_bytes(),"No JPEG adjustment")
+        # Existing edits must survive a declined replacement. No account or
+        # live request is needed for either the consent check or local run.
+        before = app.album.picks.copy()
+        prompts = []
+        def decline(title, message, **kw):
+            prompts.append(title)
+            return False
+        messagebox.askokcancel=decline
+        click("Curate album")
+        click("Choose output folder…")
+        check(prompts==["Replace selection?"] and app.album.picks==before,
+              "Local default or replacement confirmation failed")
+        click("With Codex")
+        click("Choose output folder…")
+        check(prompts[-1]=="Curate with Codex?" and app.album.picks==before,
+              "Remote consent failed")
+        # Test the pause path without invoking the CLI or querying an account.
+        pauses=[]
+        old_run, old_info = autocurate.run, messagebox.showinfo
+        def pause_stub(album, dest, *, use_codex, weekly_floor, progress):
+            check(use_codex and weekly_floor==40, "Wrong remote mode or reserve")
+            progress(0, 1, "Checking reserve")
+            raise autocurate.Paused("Test reserve reached")
+        try:
+            autocurate.run=pause_stub
+            messagebox.askokcancel=lambda *args,**kw: True
+            messagebox.showinfo=lambda title, message, **kw: pauses.append((title,message))
+            click("Choose output folder…")
+            check(len(pauses)==1 and pauses[0][0]=="Curation paused"
+                  and "Test reserve reached" in pauses[0][1],"Missing pause notice")
+            check(app.album.picks==before,"Pause changed selection")
+        finally:
+            autocurate.run=old_run
+            messagebox.showinfo=old_info
+        click("Curate album")
+        click("Cancel")
+        def replace(title, message, **kw):
+            check(title=="Replace selection?", "Consent carried over to a new session")
+            return True
+        messagebox.askokcancel=replace
+        click("Curate album")
+        click("Choose output folder…")
+        final=work/"Demo album — Curated 2"
+        check(app.last_export==final/"story" and app.selected_only, "Missing curated story")
+        check(len(app.album.order)==12 and len(list(app.last_export.glob("*.jpg")))==12,
+              "Automatic story did not remove exactly one duplicate")
+        report=curator.read(final/"curation.json")
+        check(report["mode"]=="local" and report["photos"]==13 and report["proofs"]==12,
+              "Local curation did not review every chosen proof")
+        check(story.Story(app.album.job).order==app.album.order,"Curated story not saved")
+        check(len(curator.read(out/"manifest.json"))==2,"Previous export changed")
         check(not errors,str(errors))
-        check(len(list(src.iterdir()))==13,"Unexpected change to originals")
-    return "Desktop selection, paging, reordering, edit preview, autosave and export passed"
+        check(originals=={f.name:f.read_bytes() for f in src.iterdir()},"Originals changed")
+    return "Desktop selection, edit preview, local curation, consent, autosave and export passed"
 
 
 def launch():

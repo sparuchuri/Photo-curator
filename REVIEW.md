@@ -48,5 +48,12 @@ Originals are checked by size and modification time. This is not a content guara
 1. On Intel macOS, check the installed OS and CLI versions. Run the offline JPEG path in Safari. Verify selection download, restart and disk footprint. Repeat on Apple Silicon.
 2. Use representative files from each camera, including RAW-only, paired, portrait, high ISO and backlit samples. Verify full resolution, embedded profile, highlight recovery, orientation and exposure changes against reference renders. Confirm source hashes before and after.
 3. Verify real account snapshots, denial behavior and one explicitly authorized contact sheet. Check quota immediately before and after. Confirm no billed usage. Never infer a safe unattended ceiling from one measurement.
-4. Compare a 75-frame story selected by a person against multi-pass suggestions. Measure missed personal moments, repeated scenes and edits needing revision. Add cross-page sequencing, before/after critique and durable review checkpoints only after these checks.
-5. Exercise OneDrive offline, eviction, conflicts and reconnect behavior. Keep automation disabled until interruption tests pass.
+4. Compare a 75-frame story selected by a person against multi-pass suggestions. Measure missed personal moments, repeated scenes and edits needing revision. Inspect the ordering pass, developed proofs, cached responses and final adjustments in curation.json.
+5. Exercise OneDrive offline, eviction, conflicts and reconnect behavior. Keep unattended folder watching disabled until interruption tests pass.
+
+
+## 0.3 verification
+
+Run `python -m unittest -v` to exercise the local and assisted controllers with temporary images. Run `python integration_codex.py` with the Codex executable installed to check a real CLI request against a loopback-only test provider with a temporary home and mocked allowance. No personal login is used. This optional test checks transport and structured output, not subscription availability or model taste.
+
+For releases, each native Mac downloads its staged disk image and performs the camera checks. The same bundled app must then select three photos from six public RAW frames including one renamed duplicate and one paired JPEG. It must export three distinct originals in order, complete a second pass with fixed editorial replies, apply changed proof settings in the final recipes and preserve source hashes. The release script also tests the app after copying and ejecting the image.

@@ -142,7 +142,7 @@ class StoryTests(AlbumTest):
         self.assertEqual(album.order, [])
         with patch("curator.require_renderer", side_effect=ValueError("Unavailable")):
             album.add_suggestions([a])
-        self.assertEqual(album.picks, [{"id": a}])
+        self.assertEqual(album.picks, [{"id": a, "ev": -1.0}])
         album.adjust(a, "ev", 0.4)
         with patch("curator.require_renderer"):
             album.add_suggestions([a, b])

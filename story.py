@@ -111,12 +111,15 @@ class Story:
             raise ValueError("Preview changed. Reopen the source to restore it.")
         return path
 
-    def commit(self, picks):
-        if picks:
-            curator.validate(picks, self.rows)
+    def ensure_current(self):
         if (self.saved != self.plan.exists() or
                 (self.saved and curator.read(self.plan) != {"album": self.key, "picks": self.picks})):
             raise ValueError("Selection changed in another window. Reopen the album.")
+
+    def commit(self, picks):
+        if picks:
+            curator.validate(picks, self.rows)
+        self.ensure_current()
         curator.save(self.plan, {"album": self.key, "picks": picks})
         self.saved = True
         self.picks = picks
@@ -132,7 +135,7 @@ class Story:
             self.commit(self.picks + [{"id": ident}])
 
     def add_suggestions(self, visible):
-        # Suggestions are candidates. Only apply edits if a RAW engine is available.
+        # Source builds can always develop JPEGs using Pillow.
         try:
             curator.require_renderer()
             can_edit = True
@@ -143,7 +146,7 @@ class Story:
             if ident in self.suggestions and ident not in self.order:
                 item = self.suggestions[ident]
                 result.append({k: item[k] for k in ("id", "ev", "contrast", "saturation")
-                               if k in item and (can_edit or k == "id")})
+                               if k in item and (can_edit or "raw" not in self.rows[ident] or k == "id")})
         self.commit(result)
 
     def move(self, ident, direction):
@@ -166,7 +169,7 @@ class Story:
     def render(self, destination, progress=None):
         if not self.picks:
             raise ValueError("Select photos to export first")
-        if self.needs_renderer():
+        if any("raw" in self.rows[k] for k in self.order):
             curator.require_renderer()
         if curator.read(self.plan) != {"album": self.key, "picks": self.picks}:
             raise ValueError("Selection changed in another window. Reopen the album.")
