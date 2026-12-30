@@ -1,0 +1,33 @@
+name: Photo Curator for Mac
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    name: Test the application
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install offline test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y python3-pil python3-pil.imagetk python3-tk xvfb xauth rawtherapee
+      - name: Test with no account or API key
+        run: |
+          /usr/bin/python3 -m unittest -v
+          xvfb-run -a /usr/bin/python3 -c 'import tkinter as tk; from PIL import ImageTk; w = tk.Tk(); w.update(); w.destroy()'
+          command -v rawtherapee-cli

@@ -13,3 +13,10 @@
 !/editorial/LICENSE
 !/editorial/upstream.md
 !/editorial/prompt.md
+!/.github/
+!/.github/workflows/
+!/.github/workflows/macos.yml
+!/packaging_macos/
+!/packaging_macos/*.sh
+!/packaging_macos/requirements.txt
+!/VERSION
