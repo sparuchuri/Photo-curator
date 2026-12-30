@@ -46,6 +46,22 @@ codesign --verify --deep --strict --verbose=2 "$app"
 cat "$tmp/result.txt"
 if [[ -n "${3:-}" ]]; then
     test "$(grep -c '^Camera .* OK,' "$tmp/result.txt")" -eq 5
+    # Mirror the Finder install step without modifying /Applications.
+    mkdir "$tmp/Applications"
+    copy="$tmp/Applications/Photo Curator.app"
+    ditto "$app" "$copy"
+    codesign --verify --deep --strict "$copy"
+    hdiutil detach -quiet "$mount"
+    attached=no
+    (
+        cd "$tmp"
+        unset PYTHONHOME PYTHONPATH PYTHONUSERBASE VIRTUAL_ENV TCL_LIBRARY TK_LIBRARY
+        export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+        open -n -W "$copy" --args --self-test "$tmp/copied.txt"
+    )
+    cat "$tmp/copied.txt"
+    grep -Fx 'SELF-TEST PASSED' "$tmp/copied.txt"
+    echo "LaunchServices test passed after copying the app and detaching the DMG."
 fi
 grep -Fx 'SELF-TEST PASSED' "$tmp/result.txt"
 echo "Verified Photo Curator $version for $arch on $(sw_vers -productVersion)."

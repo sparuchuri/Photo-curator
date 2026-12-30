@@ -106,6 +106,7 @@ def verify_camera(data, model):
 # for download by the source. Keep all photographs on the disposable runner.
 # Never bundle, redistribute, save to a cache, or include in a public release.
 EXAMPLES = {
+    "ILCE-7": "https://img.photographyblog.com/reviews/sony_a7/sample_images/sony_a7_01.arw",
     "D70": "https://www.rawsamples.ch/raws/nikon/d70/RAW_NIKON_D70.NEF",
     "ILCE-6000": "https://www.rawsamples.ch/raws/sony/RAW_SONY_DSC_ILCE-6000.ARW",
     # Mirrorless Comparison, Heather Broster and Mathieu Gasquet

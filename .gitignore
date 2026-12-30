@@ -21,3 +21,4 @@
 !/packaging_macos/requirements.txt
 !/VERSION
 !/packaging_macos/RawDevelop.swift
+!/packaging_macos/RELEASE.md

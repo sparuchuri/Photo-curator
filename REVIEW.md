@@ -1,6 +1,14 @@
 # Technical review and release gates
 
-## Decision
+## Desktop release
+
+The original review below covers the Python workflow. The packaged Mac app adds a native Swift executable for Core Image development. This avoids distributing an external RAW converter. The local CLI remains available. Neither path includes a live model call in its tests.
+
+- The Mac build runs a signed-in-bundle helper from Contents/MacOS for each RAW or adjusted JPEG. The renderer applies the requested exposure, contrast and saturation, then saves sRGB JPEG. The desktop persists the edit list and validates selections before export.
+- The UI smoke test prepares 13 generated JPEGs, selects across pages, reorders, edits, reopens state and tests the export from the mounted application. The camera check reads one public test file per specified camera and checks model, full-resolution dimensions, non-flat pixels, +1 EV response and unchanged input bytes.
+- Test samples do not cover every compression or firmware variant. No subjective claim about aesthetics follows from a successful decode. Apple notarization, a patched 2015 laptop, live account quota and interrupted OneDrive synchronization are separate from these automated tests.
+
+## Original integration decision
 
 Reuse the curation rubric and three small Python modules. Retain control of file selection, execution and quota checks locally. Do not install a general-purpose editing server for this first experiment. A shared folder is sufficient to start. OneDrive-only integration would exclude other sources for little immediate gain.
 

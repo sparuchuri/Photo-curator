@@ -8,15 +8,149 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  samples:
+  test:
     if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
-    name: Validate public camera samples on Linux
+    name: Test the application
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Check camera metadata and hashes
-        run: python3 packaging_macos/fetch_samples.py "$RUNNER_TEMP/samples"
+      - name: Install offline test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y python3-pil python3-pil.imagetk python3-tk xvfb xauth rawtherapee
+      - name: Test with no account or API key
+        run: |
+          /usr/bin/python3 -m unittest -v
+          xvfb-run -a /usr/bin/python3 -c 'import tkinter as tk; from PIL import ImageTk; w = tk.Tk(); w.update(); w.destroy()'
+          command -v rawtherapee-cli
+          xvfb-run -a /usr/bin/python3 integration_raw.py
+
+          xvfb-run -a /usr/bin/python3 desktop.py --self-test
+          for f in packaging_macos/*.sh; do bash -n "$f"; done
+          /usr/bin/python3 packaging_macos/check_release.py
+
+  draft:
+    name: Stage an unpublished version
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    outputs:
+      id: ${{ steps.stage.outputs.id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash packaging_macos/release.sh prepare
+
+  build:
+    needs: draft
+    permissions:
+      contents: write
+    name: Package and verify ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build, mount and test the Mac application
+        run: bash packaging_macos/build.sh "${{ matrix.arch }}"
+      - name: Attach the locally tested image to the draft
+        if: needs.draft.outputs.id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ needs.draft.outputs.id }}
+        run: bash packaging_macos/release.sh upload "${{ matrix.arch }}"
+
+  apple:
+    name: Download and test arm64 on a fresh Mac
+    needs: [draft, build]
+    if: needs.draft.outputs.id != ''
+    runs-on: macos-15
+    permissions:
+      contents: write # private draft assets require push access
+    timeout-minutes: 18
+    outputs:
+      digest: ${{ steps.pull.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Download and check asset digest
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ needs.draft.outputs.id }}
+        run: bash packaging_macos/release.sh download arm64
+      - name: Inspect, mount and test the exact image with all five cameras
+        run: |
+          /usr/bin/python3 packaging_macos/fetch_samples.py "$RUNNER_TEMP/samples"
+          bash packaging_macos/verify.sh arm64 "$RUNNER_TEMP/Photo-Curator-$(cat VERSION)-arm64.dmg" "$RUNNER_TEMP/samples"
+
+  intel:
+    name: Download and test x86_64 on a fresh Mac
+    needs: [draft, build]
+    if: needs.draft.outputs.id != ''
+    runs-on: macos-15-intel
+    permissions:
+      contents: write # private draft assets require push access
+    timeout-minutes: 18
+    outputs:
+      digest: ${{ steps.pull.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Download and check asset digest
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ needs.draft.outputs.id }}
+        run: bash packaging_macos/release.sh download x86_64
+      - name: Inspect, mount and test the exact image with all five cameras
+        run: |
+          /usr/bin/python3 packaging_macos/fetch_samples.py "$RUNNER_TEMP/samples"
+          bash packaging_macos/verify.sh x86_64 "$RUNNER_TEMP/Photo-Curator-$(cat VERSION)-x86_64.dmg" "$RUNNER_TEMP/samples"
+
+  publish:
+    name: Publish only the two tested images
+    needs: [draft, apple, intel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    env:
+      ARM_DIGEST: ${{ needs.apple.outputs.digest }}
+      INTEL_DIGEST: ${{ needs.intel.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Recheck both hashes and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ needs.draft.outputs.id }}
+        run: bash packaging_macos/release.sh publish
+      - name: Download the published assets anonymously and compare checksums
+        run: bash packaging_macos/release.sh check-public
