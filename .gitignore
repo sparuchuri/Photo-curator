@@ -1,0 +1,15 @@
+*
+!*.py
+!/.gitignore
+!/README.md
+!/REVIEW.md
+!/board.html
+!/requirements.txt
+!/LICENSE
+!/policy.json
+!/rawtherapee_mcp/
+!/rawtherapee_mcp/LICENSE
+!/editorial/
+!/editorial/LICENSE
+!/editorial/upstream.md
+!/editorial/prompt.md

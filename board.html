@@ -1,0 +1,35 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Photo Curator • Review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#121617;color:#e6e7e0;font:15px system-ui}header,main{padding:18px 4vw}header{position:sticky;top:0;background:#171d1ef7;border-bottom:1px solid #42494b;z-index:1}nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}strong{font:26px Georgia;margin-right:auto}button,input{font:inherit;color:inherit;border:1px solid #566361;border-radius:6px;background:#22292a;padding:7px 12px}button{cursor:pointer}button:hover{border-color:#ffd799}#download,.on{background:#e8bd85;color:#181c1e}p{color:#b8c4bf;margin:10px 0 0}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:22px}article{background:#202627;padding:9px;border-radius:8px}article img{display:block;width:100%;height:235px;object-fit:contain;background:#101415;cursor:zoom-in;margin-bottom:9px}small{color:#bed1ca}input{width:85px}dialog{padding:0;border:0;background:#121617}dialog img{display:block;max-width:90vw;max-height:90vh}dialog::backdrop{background:#090b0ce8}
+</style>
+<header><nav><strong>Photo Curator</strong><span id=count></span><button id=mode>View story</button><button id=download>Save selection</button></nav>
+<p id=note>Click an image to enlarge. Choose frames in story order. Save before closing or refreshing.</p></header>
+<main></main><dialog><img alt="Enlarged preview"></dialog>
+<script>
+const {cards,picks,target,album}=/*DATA*/;
+const grid=document.querySelector('main'),pop=document.querySelector('dialog'),get=id=>document.getElementById(id);
+let story=false;
+function btn(label,fn){let b=document.createElement('button');b.textContent=label;b.onclick=fn;return b}
+function draw(){
+grid.replaceChildren();get('count').textContent=picks.length+' selected  /  '+target+' target';
+get('download').disabled=!picks.length||picks.length>100;
+get('mode').textContent=story?'All frames':'View story';
+for(const c of story?picks.map(p=>cards.find(c=>c.id===p.id)):cards){
+const i=picks.findIndex(p=>p.id===c.id),cell=document.createElement('article'),im=new Image(),nav=document.createElement('nav');
+im.src='previews/'+c.id+'.jpg';im.loading='lazy';im.alt=c.id;im.onclick=()=>{pop.querySelector('img').src=im.src;pop.showModal()};
+const label=document.createElement('small');label.textContent=c.id+' · '+c.kind;label.style.marginRight='auto';
+const action=btn(i<0?'+ Add':'✓ '+(i+1),()=>{if(i<0)picks.push({id:c.id,ev:0});else picks.splice(i,1);draw()});
+if(i>=0)action.className='on';nav.append(label,action);cell.append(im,nav);
+if(i>=0){
+const bar=document.createElement('nav');bar.style.marginTop='10px';
+const ev=document.createElement('input');ev.type='number';ev.step='0.1';ev.min=-3;ev.max=3;ev.value=picks[i].ev||0;ev.onchange=()=>{picks[i].ev=Number(ev.value)};
+bar.append('EV',ev);
+for(const d of [-1,1])if(picks[i+d])bar.append(btn(d===1?'→':'←',()=>{[picks[i],picks[i+d]]=[picks[i+d],picks[i]];draw()}));
+cell.append(bar);
+if(picks[i].reason){const reason=document.createElement('p');reason.textContent=picks[i].reason;cell.append(reason)}
+}
+grid.append(cell)}}
+pop.onclick=()=>pop.close();get('mode').onclick=()=>{story=!story;draw()};
+get('download').onclick=()=>{let link=document.createElement('a');link.download='selection.json';link.href=URL.createObjectURL(new Blob([JSON.stringify({album,picks},null,2)],{type:'application/json'}));link.click()};draw();
+</script>
