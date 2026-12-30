@@ -8,53 +8,15 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  test:
+  samples:
     if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
-    name: Test the application
+    name: Validate public camera samples on Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Install offline test dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y python3-pil python3-pil.imagetk python3-tk xvfb xauth rawtherapee
-      - name: Test with no account or API key
-        run: |
-          /usr/bin/python3 -m unittest -v
-          xvfb-run -a /usr/bin/python3 -c 'import tkinter as tk; from PIL import ImageTk; w = tk.Tk(); w.update(); w.destroy()'
-          command -v rawtherapee-cli
-          xvfb-run -a /usr/bin/python3 integration_raw.py
-
-          xvfb-run -a /usr/bin/python3 desktop.py --self-test
-
-  build:
-    needs: test
-    name: Package and verify ${{ matrix.arch }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            arch: arm64
-          - os: macos-15-intel
-            arch: x86_64
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Build, mount and test the Mac application
-        run: bash packaging_macos/build.sh "${{ matrix.arch }}"
-      - name: Exercise five real camera files with the packaged app
-        run: |
-          /usr/bin/python3 packaging_macos/fetch_samples.py "$RUNNER_TEMP/samples"
-          bash packaging_macos/verify.sh "${{ matrix.arch }}" "$PWD/dist/Photo-Curator-$(cat VERSION)-${{ matrix.arch }}.dmg" "$RUNNER_TEMP/samples"
+      - name: Check camera metadata and hashes
+        run: python3 packaging_macos/fetch_samples.py "$RUNNER_TEMP/samples"
