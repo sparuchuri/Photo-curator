@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.ref }}
+  group: desktop-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -33,9 +33,11 @@ jobs:
           command -v rawtherapee-cli
           xvfb-run -a /usr/bin/python3 integration_raw.py
 
-  native-check:
+          xvfb-run -a /usr/bin/python3 desktop.py --self-test
+
+  build:
     needs: test
-    name: Validate camera support on ${{ matrix.arch }}
+    name: Package and verify ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -45,25 +47,14 @@ jobs:
             arch: arm64
           - os: macos-15-intel
             arch: x86_64
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Compile and exercise the native renderer
-        run: |
-          arch=$(uname -m)
-          test "$arch" = "${{ matrix.arch }}"
-          xcrun swiftc -O -target "$arch-apple-macosx15.0" packaging_macos/RawDevelop.swift -o "$RUNNER_TEMP/RawDevelop"
-          sips -s format jpeg /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns --out "$RUNNER_TEMP/input.jpg"
-          "$RUNNER_TEMP/RawDevelop" "$RUNNER_TEMP/input.jpg" "$RUNNER_TEMP/edited.jpg" 0.5 5 -3 0
-          sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP/edited.jpg"
-      - name: Confirm five real RAW files and full-resolution JPEG output
+      - name: Build, mount and test the Mac application
+        run: bash packaging_macos/build.sh "${{ matrix.arch }}"
+      - name: Exercise five real camera files with the packaged app
         run: |
           /usr/bin/python3 packaging_macos/fetch_samples.py "$RUNNER_TEMP/samples"
-          for raw in "$RUNNER_TEMP/samples/"*; do
-            echo "Developing $(basename "$raw")"
-            "$RUNNER_TEMP/RawDevelop" "$raw" "$RUNNER_TEMP/sample.jpg" 0 0 0 0
-            sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP/sample.jpg"
-            rm "$RUNNER_TEMP/sample.jpg"
-          done
+          bash packaging_macos/verify.sh "${{ matrix.arch }}" "$PWD/dist/Photo-Curator-$(cat VERSION)-${{ matrix.arch }}.dmg" "$RUNNER_TEMP/samples"

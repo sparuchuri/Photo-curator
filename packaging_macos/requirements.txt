@@ -1,0 +1,8 @@
+# Native macOS builds only. Install wheels in an empty Python 3.14 venv.
+Pillow==13.0.0
+PyInstaller==6.22.3
+pyinstaller-hooks-contrib==2026.9
+altgraph==0.17.5
+macholib==1.16.4
+packaging==26.0
+setuptools==82.0.1
