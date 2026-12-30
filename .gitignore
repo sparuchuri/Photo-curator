@@ -20,3 +20,4 @@
 !/packaging_macos/*.sh
 !/packaging_macos/requirements.txt
 !/VERSION
+!/packaging_macos/RawDevelop.swift

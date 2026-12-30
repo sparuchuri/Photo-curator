@@ -2,6 +2,7 @@
 import argparse, asyncio, hashlib, json, os, shutil, subprocess, sys, tempfile
 from contextlib import contextmanager
 from io import BytesIO
+import native_raw
 from pathlib import Path
 from PIL import Image, ImageOps, ImageDraw
 from rawtherapee_mcp.pp3_generator import create_neutral_profile, apply_parameters
@@ -46,6 +47,10 @@ def rt():
         raise ValueError("RAW development and exposure edits require RawTherapee. "
                          "Install its command-line tool or set RT_CLI_PATH to rawtherapee-cli.")
     return cli
+
+def require_renderer():
+    if native_raw.helper() is None:
+        rt()
 
 def profile(path, ev=0, contrast=0, saturation=0):
     pp = create_neutral_profile()
@@ -115,6 +120,12 @@ def preview(src, item, target):
     if "jpg" in item:
         return _thumbnail(src/item["jpg"],target)
     raw = src/item["raw"]
+    if native_raw.helper():
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)/'preview.jpg'
+            info = native_raw.render(raw, p, {}, preview=True)
+            date = _thumbnail(p, target)
+            return info.get("taken") or date
     exiftool = _tool("exiftool")
     if exiftool:
         for tag in ["-JpgFromRaw","-PreviewImage"]:
@@ -283,8 +294,12 @@ def export(job, plan, dest, *, progress=None):
             recipe=stage/'recipes'/(key+'.pp3')
             original=src/(row.get('raw') or row['jpg'])
             if 'raw' in row or any(q.get(x,0) for x in ('ev','contrast','saturation')):
-                profile(recipe,q.get('ev',0),q.get('contrast',0),q.get('saturation',0))
-                develop(original,output,recipe)
+                if native_raw.helper():
+                    details = native_raw.render(original, output, q)
+                    save(recipe.with_suffix('.json'), dict(engine='Core Image', settings=q, metadata=details))
+                else:
+                    profile(recipe,q.get('ev',0),q.get('contrast',0),q.get('saturation',0))
+                    develop(original,output,recipe)
             else:
                 shutil.copyfile(original,output)
                 with Image.open(output) as im:
