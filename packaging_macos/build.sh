@@ -61,7 +61,7 @@ root = tkinter.Tk()
 root.withdraw()
 print("Tcl/Tk", root.tk.call("info", "patchlevel"))
 for lib in ("tk", "tcl"):
-    terms = Path(root.getvar(f"{lib}_library")) / "license.terms"
+    terms = Path(str(root.getvar(f"{lib}_library"))) / "license.terms"
     if terms.is_file():
         shutil.copyfile(terms, out / f"{lib}.txt")
 root.destroy()
