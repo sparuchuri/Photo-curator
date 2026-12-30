@@ -14,9 +14,27 @@ def data_dir():
     return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "photo-curator"
 
 
-def job_for(home, source, target):
+def _base(home, source, target):
     key = f"{source.resolve()}\n{target}".encode()
     return home / "Albums" / hashlib.sha256(key).hexdigest()[:24]
+
+
+def job_for(home, source, target):
+    base = _base(home, source, target)
+    versions = [p for p in base.parent.glob(base.name + "-*")
+                if p.name[len(base.name)+1:].isdigit() and (p/"inventory.json").is_file()]
+    return max(versions, key=lambda p:int(p.name.split("-")[-1]), default=base)
+
+
+def fresh_job(home, source, target):
+    base = _base(home, source, target)
+    last = job_for(home, source, target)
+    idx = 1 if last == base else int(last.name.split("-")[-1])+1
+    while True:
+        candidate=base.with_name(f"{base.name}-{idx}")
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+        idx+=1
 
 
 def recent(home):
@@ -62,7 +80,8 @@ class Story:
             raise ValueError("The album index changed. Prepare a fresh workspace.")
         self.ids = list(self.rows)
         self.picks = []
-        if self.plan.exists():
+        self.saved = self.plan.exists()
+        if self.saved:
             data = curator.read(self.plan)
             if data["album"] != self.key:
                 raise ValueError("The saved selection belongs to a previous version of this album. "
@@ -95,7 +114,11 @@ class Story:
     def commit(self, picks):
         if picks:
             curator.validate(picks, self.rows)
+        if (self.saved != self.plan.exists() or
+                (self.saved and curator.read(self.plan) != {"album": self.key, "picks": self.picks})):
+            raise ValueError("Selection changed in another window. Reopen the album.")
         curator.save(self.plan, {"album": self.key, "picks": picks})
+        self.saved = True
         self.picks = picks
 
     @property

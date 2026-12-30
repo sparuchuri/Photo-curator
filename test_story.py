@@ -51,6 +51,18 @@ class StoryTests(AlbumTest):
         self.assertEqual([(src, target) for _, src, target in story.recent(self.home)],
                          [(self.source, n) for n in (80, 60, 50)])
 
+    def test_stale_writer_and_fresh_workspace(self):
+        album = self.prepare()
+        stale = story.Story(self.job)
+        album.toggle(album.ids[0])
+        with self.assertRaisesRegex(ValueError, "another window"):
+            stale.toggle(stale.ids[1])
+        new = story.fresh_job(self.home, self.source, 75)
+        curator.prepare(self.source, new)
+        self.assertEqual(story.job_for(self.home, self.source, 75), new)
+        self.assertFalse(story.Story(new).picks)
+        self.assertEqual(story.Story(self.job).order, album.order)
+
     def test_destination_collisions(self):
         for name in ["Trip — Curated", "Trip — Curated 2"]:
             (self.home / name).mkdir()

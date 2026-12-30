@@ -288,6 +288,15 @@ class App:
 
     def begin(self, source, target):
         job = story.job_for(self.home,source,target)
+        if job.exists():
+            resume = messagebox.askyesnocancel(
+                "Existing album", "Resume your saved album?\n\nChoose No to create a fresh workspace "
+                "if your photos have changed. The previous workspace will be preserved.",
+                parent=self.root)
+            if resume is None:
+                return
+            if not resume:
+                job = story.fresh_job(self.home, source, target)
         def prepare(progress):
             curator.prepare(source,job,target,progress=progress)
             return story.Story(job)
@@ -334,7 +343,9 @@ class App:
             im.thumbnail(size, Image.Resampling.LANCZOS)
             photo = ImageTk.PhotoImage(im, master=self.root)
         self.images.append(photo)
-        return tk.Label(parent,image=photo,bg=parent["bg"],bd=0)
+        widget=tk.Label(parent,image=photo,bg=parent["bg"],bd=0)
+        widget.photo=photo
+        return widget
 
     def grid(self):
         toolbar = frame(self.surface)
@@ -500,6 +511,7 @@ class App:
                 photo=ImageTk.PhotoImage(img,master=win)
                 self.images.append(photo)
                 pic=tk.Label(block,image=photo,bg=PANEL)
+                pic.photo=photo
             pic.pack(padx=8,pady=8,expand=True)
         win.grab_set()
 
@@ -575,6 +587,7 @@ def smoke(root):
             check(not errors,str(errors))
             check(not app.busy,"Worker stalled")
         def click(caption):
+            root.update()
             stack=[root]
             while stack:
                 widget=stack.pop()
